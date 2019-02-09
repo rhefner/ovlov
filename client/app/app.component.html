@@ -1,0 +1,38 @@
+<mat-toolbar color="primary">
+  <button mat-button>
+    <i class="material-icons">
+      search
+    </i>
+    Ovlov
+  </button>
+  <div class="flex-spacer"></div>
+  <button mat-button>
+    <i class="material-icons">
+      more_vert
+    </i>
+  </button>
+  <a aria-label="GitHub Repository" class=" mat-button" href="https://github.com/rhefner/ovlov">
+    <span class="mat-button-wrapper">
+      <img alt="ovlov" class="ovlov-logo" src="/assets/home/github-circle-white-transparent.svg" />
+      GitHub
+    </span>
+  </a>
+</mat-toolbar>
+
+<mat-drawer-container [hasBackdrop]="true">
+  <!-- side, over or push -->
+  <mat-drawer #drawer [mode]="push">
+    <form [formGroup]="filterForm">
+      <mat-form-field>
+        <mat-select placeholder="State(s)" formControlName="state" multiple>
+          <mat-option *ngFor="let state of (states | keyvalue)" [value]="state.value">{{ state.key }}</mat-option>
+        </mat-select>
+      </mat-form-field>
+    </form>
+  </mat-drawer>
+  <mat-drawer-content>
+    <button mat-raised-button (click)="drawer.toggle()">Toggle drawer</button>
+  </mat-drawer-content>
+</mat-drawer-container>
+
+<router-outlet></router-outlet>

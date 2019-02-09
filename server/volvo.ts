@@ -1,6 +1,8 @@
 import axios from 'axios';
 import xray from 'x-ray';
 import * as phantomjs from 'phantom';
+import nightmare from 'nightmare';
+import { isObject } from 'util';
 
 declare var $: any;
 
@@ -15,6 +17,30 @@ const DEALERSHIPS = [
 const DEALERSHIPS_LINK_CLASS = 'c-directory-list-content-item-link';
 const DEALERSHIPS_NEW_INVENTORY_LINK_SELECTOR = 'a[data-ya-track="newinventory"]';
 
+export const getStates = async () => {
+  let states = {};
+
+  try {
+    states = await new nightmare()
+      .goto('https://usdealers.volvocars.com/')
+      .evaluate(() =>
+        Array.from((document as any).querySelectorAll(`.c-directory-list-content-item-link`)).reduce(
+          (a: any, v: any, i: any) => {
+            const { innerHTML = 'none', href } = v; // href is link to state and innerHTML has State name.
+            a[innerHTML] = href;
+            return a;
+          },
+          {}
+        )
+      )
+      .end();
+  } catch (e) {
+    console.error(`Error retrieving states: ${e}`);
+  }
+
+  return states;
+};
+
 export const getAllDealershipUrls = async () => {
   return <string[]>(
     (await Promise.all([...DEALERSHIPS.map((i) => __getDealershipsUrlsHelper(i))])).reduce(
@@ -28,7 +54,7 @@ export const getDealerships = async () => {
   let dealerships;
 
   try {
-    let baseUrls = await getAllDealershipUrls();
+    const baseUrls = await getAllDealershipUrls();
     let inventoryUrls = await __getDealershipsInventoriesUrlsHelpers(baseUrls);
     let allBlackCars: any = [];
 

@@ -1,8 +1,10 @@
 import express from 'express';
-import { getDealerships } from './volvo';
+import { getDealerships, getStates } from './volvo';
 
-const PORT = 8080;
+const PORT = 8081;
 const app = express();
+
+app.get('/api/states', async (req, res) => res.json(await getStates()));
 
 app.get('/', async (req, res) => {
   try {
