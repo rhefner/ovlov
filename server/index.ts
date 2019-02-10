@@ -1,15 +1,27 @@
 import express from 'express';
-import { getDealerships, getStates } from './volvo';
+import bodyParser from 'body-parser';
+import { getStateLinks, getDealershipLinksForStates, getInventoryLinksForDealerships } from './volvo';
 
 const PORT = 8081;
 const app = express();
 
-app.get('/api/states', async (req, res) => res.json(await getStates()));
+app.use(bodyParser.json());
 
-app.get('/', async (req, res) => {
+app.get('/api/states', async (req, res) => res.json(await getStateLinks()));
+
+app.post('/api/dealerships', async (req, res) => {
   try {
-    const dealerships = await getDealerships();
+    const dealerships = await getDealershipLinksForStates(req.body);
     res.send(dealerships);
+  } catch (e) {
+    res.status(500).send(e);
+  }
+});
+
+app.post('/api/dealerships/inventory', async (req, res) => {
+  try {
+    const inventory = await getInventoryLinksForDealerships(req.body);
+    res.send(inventory);
   } catch (e) {
     res.status(500).send(e);
   }

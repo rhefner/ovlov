@@ -2,25 +2,33 @@ import axios from 'axios';
 import xray from 'x-ray';
 import * as phantomjs from 'phantom';
 import nightmare from 'nightmare';
+
+import { get, set } from './cache';
 import { isObject } from 'util';
 
 declare var $: any;
 
 const crawl = xray();
-const DEALERSHIPS = [
-  'https://usdealers.volvocars.com/ca.html'
-  // 'https://usdealers.volvocars.com/nv.html',
-  // 'https://usdealers.volvocars.com/az.html',
-  // 'https://usdealers.volvocars.com/or.html'
-  // 'https://usdealers.volvocars.com/wa.html'
-];
 const DEALERSHIPS_LINK_CLASS = 'c-directory-list-content-item-link';
 const DEALERSHIPS_NEW_INVENTORY_LINK_SELECTOR = 'a[data-ya-track="newinventory"]';
 
-export const getStates = async () => {
+/**
+ * Goes out to Volvo's site and gets all states where there are dealerships.
+ *
+ * @export
+ * @returns
+ */
+export async function getStateLinks() {
   let states = {};
 
   try {
+    const cachedStates = await get('states');
+
+    if (cachedStates) {
+      console.log(`Retrieving states from cache..`);
+      return cachedStates;
+    }
+
     states = await new nightmare()
       .goto('https://usdealers.volvocars.com/')
       .evaluate(() =>
@@ -34,22 +42,132 @@ export const getStates = async () => {
         )
       )
       .end();
+
+    await set('states', states);
   } catch (e) {
     console.error(`Error retrieving states: ${e}`);
   }
 
   return states;
-};
+}
 
-export const getAllDealershipUrls = async () => {
-  return <string[]>(
-    (await Promise.all([...DEALERSHIPS.map((i) => __getDealershipsUrlsHelper(i))])).reduce(
-      (a: any, v: any, i) => (a = a.concat(v)),
-      []
-    )
-  );
-};
+/**
+ * Takes an array of states (retrieved from getStates above) and gets dealerships for each.
+ *
+ * @export
+ * @param {string[]} [input=[]]
+ * @returns
+ */
+export async function getDealershipLinksForStates(input: string[] = []) {
+  try {
+    console.log(`Getting dealerships for states '${input.join(',')}`);
 
+    const allStates = await getStateLinks();
+    const states = Object.keys(allStates)
+      .filter((s) => input.indexOf(s) >= 0)
+      .map((v) => [v, allStates[v]]);
+
+    return Object.assign(
+      {},
+      ...(await Promise.all([...states.map(([s, l]) => __getDealershipLinksForStatesHelper(s, l))]))
+    );
+  } catch (e) {
+    console.error(`Error retrieving dealerships for states '${input.join(',')}': ${e}`);
+  }
+}
+
+/**
+ * Takes in a state and URL for that state and retrieves dealership URLs.
+ *
+ * @param {string} state
+ * @param {string} url
+ * @returns
+ */
+async function __getDealershipLinksForStatesHelper(state: string, url: string) {
+  let dealerships = {};
+
+  try {
+    const cachedDealerships = await get(`dealership:${state}`);
+
+    if (cachedDealerships) {
+      console.log(`Retrieving dealerships for ${state} from cache..`);
+      return { [state]: cachedDealerships };
+    }
+
+    dealerships = await new nightmare()
+      .goto(url)
+      .evaluate(() =>
+        Array.from((document as any).querySelectorAll(`.c-directory-list-content-item-link`)).reduce(
+          (a: any, v: any, i: any) => {
+            const { innerHTML = 'none', href } = v;
+            a[innerHTML] = href;
+            return a;
+          },
+          {}
+        )
+      )
+      .end();
+
+    await set(`dealership:${state}`, dealerships);
+  } catch (e) {
+    console.error(`Error retrieving dealerships for URL ${url}: ${e}`);
+  }
+
+  return { [state]: dealerships };
+}
+
+/**
+ * Given dealership links, get their inventory links
+ *
+ * @param {string[]} urls
+ * @returns
+ */
+export async function getInventoryLinksForDealerships(urls: string[]) {
+  return await Promise.all(urls.map((u) => __getDealershipsInventoriesHelper(u)));
+}
+
+/**
+ * Do the actual work to get dealership inventory links
+ *
+ * @param {string} url
+ * @returns
+ */
+async function __getDealershipsInventoriesHelper(url: string) {
+  let dealershipInventory = {};
+
+  try {
+    const cachedDealershipInventory = await get(`inventory:${url}`);
+
+    if (cachedDealershipInventory) {
+      console.log(`Retrieving inventory from dealership (${url}) from cache..`);
+      return { [url]: cachedDealershipInventory };
+    }
+
+    dealershipInventory = await new nightmare()
+      .goto(url)
+      .evaluate(() =>
+        Array.from((document as any).querySelectorAll(`a[data-ya-track="newinventory"]`)).map((v: any) => {
+          const { href } = v;
+          return href;
+        })
+      )
+      .end();
+
+    await set(`inventory:${url}`, dealershipInventory);
+  } catch (e) {
+    console.error(`Error retrieving inventory from dealership (${url}): ${e}`);
+  }
+
+  return { [url]: dealershipInventory };
+  // return new Promise((resolve, reject) => {
+  //   crawl(url, `${DEALERSHIPS_NEW_INVENTORY_LINK_SELECTOR}@href`)((err, obj) => {
+  //     if (err) reject(`Error: ${err}`);
+  //     else resolve(obj);
+  //   });
+  // });
+}
+
+/*
 export const getDealerships = async () => {
   let dealerships;
 
@@ -100,6 +218,7 @@ export const getDealerships = async () => {
 
   return dealerships;
 };
+*/
 
 async function __getMatchingModelLinks(url: string) {
   let phantom: phantomjs.PhantomJS | undefined;
@@ -195,30 +314,4 @@ async function __traverseMatches(input: string[]) {
   }
 
   return links;
-}
-
-async function __getDealershipsUrlsHelper(url: string) {
-  console.log(`Starting __getDealershipsUrlsHelper`);
-  return new Promise((resolve, reject) => {
-    crawl(url, `a.${DEALERSHIPS_LINK_CLASS}`, ['@href'])((err, obj) => {
-      if (err) reject(`Error: ${err}`);
-      else resolve(obj);
-    });
-  });
-}
-
-async function __getDealershipsInventoriesUrlsHelpers(urls: string[]) {
-  // console.log(`Starting getDealershipsInventories: ${urls.join(',')}`);
-  return await Promise.all(urls.map((u) => __getDealershipsInventoriesHelper(u)));
-}
-
-async function __getDealershipsInventoriesHelper(url: string) {
-  // console.log(`Starting __getDealershipsInventoriesHelper: ${url}`);
-
-  return new Promise((resolve, reject) => {
-    crawl(url, `${DEALERSHIPS_NEW_INVENTORY_LINK_SELECTOR}@href`)((err, obj) => {
-      if (err) reject(`Error: ${err}`);
-      else resolve(obj);
-    });
-  });
 }
