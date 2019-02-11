@@ -1,5 +1,12 @@
 @import '../scss/common';
 
+$padding: calc(1em + 64px);
+
+mat-drawer,
 mat-drawer-content {
-  min-height: 500px;
+  padding: 1em;
+}
+
+mat-drawer-content {
+  min-height: calc(100vh - #{$padding});
 }

@@ -25,7 +25,7 @@
     <form [formGroup]="filterForm">
       <mat-form-field>
         <mat-select placeholder="State(s)" formControlName="state" multiple>
-          <mat-option *ngFor="let state of (states | keyvalue)" [value]="state.value">{{ state.key }}</mat-option>
+          <mat-option *ngFor="let state of (states | keyvalue)" [value]="state.key">{{ state.key }}</mat-option>
         </mat-select>
       </mat-form-field>
     </form>
