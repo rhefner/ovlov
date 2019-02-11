@@ -4,13 +4,35 @@ import * as phantomjs from 'phantom';
 import nightmare from 'nightmare';
 
 import { get, set } from './cache';
-import { isObject } from 'util';
 
 declare var $: any;
 
 const crawl = xray();
 const DEALERSHIPS_LINK_CLASS = 'c-directory-list-content-item-link';
 const DEALERSHIPS_NEW_INVENTORY_LINK_SELECTOR = 'a[data-ya-track="newinventory"]';
+const merge = (target, ...sources) => {
+  if (!sources.length) {
+    return target;
+  }
+  const isObject = (item) => item && typeof item === 'object' && !Array.isArray(item);
+  const source = sources.shift();
+
+  if (isObject(target) && isObject(source)) {
+    for (const key in source) {
+      if (isObject(source[key])) {
+        if (!target[key]) {
+          Object.assign(target, { [key]: {} });
+        }
+
+        merge(target[key], source[key]);
+      } else {
+        Object.assign(target, { [key]: source[key] });
+      }
+    }
+  }
+
+  return merge(target, ...sources);
+};
 
 /**
  * Goes out to Volvo's site and gets all states where there are dealerships.
@@ -117,13 +139,78 @@ async function __getDealershipLinksForStatesHelper(state: string, url: string) {
 }
 
 /**
- * Given dealership links, get their inventory links
+ * Given a structure like:
+ *
+ * {
+ *    "California": [],
+ *    "Oregon": ["Beaverton"]
+ * }
+ *
+ * Return their respective inventory portals:
+ * 
+ *  {
+    "California": {
+        "Bakersfield": [
+            "https://www.volvocarsbakersfield.com/new-inventory/index.htm?ddcref=T1_YEXT_NewInv&utm_source=yext"
+        ],
+        "Burlingame": [
+            "https://www.volvoofburlingame.com/new-inventory/index.htm?ddcref=T1_YEXT_NewInv"
+        ],
+        "Calabasas": [],
+        "Carlsbad": [
+            "https://www.volvocarsofcarlsbad.com/new-inventory/index.htm?ddcref=T1_YEXT_NewInv&utm_source=yext"
+        ],
+        "Cathedral City": [
+            "https://www.volvocarsps.com/new-inventory/index.htm?ddcref=T1_YEXT_NewInv&utm_source=yext"
+        ],
+        ...
+      },
+      ...
+    }
  *
  * @param {string[]} urls
  * @returns
  */
-export async function getInventoryLinksForDealerships(urls: string[]) {
-  return await Promise.all(urls.map((u) => __getDealershipsInventoriesHelper(u)));
+export async function getInventoryLinksForDealerships(dealerships: { [s: string]: string[] } = {}) {
+  let inventoryLinks = {};
+
+  try {
+    const chosenStates = Object.keys(dealerships);
+    const allDealershipsForChosenStates = await getDealershipLinksForStates(chosenStates);
+    let inputForInventories: any[] = [];
+
+    for (const state of chosenStates) {
+      const locationsAndPortals = allDealershipsForChosenStates[state];
+      const allLocations = Object.keys(locationsAndPortals);
+      const chosenLocations = dealerships[state];
+
+      for (const location of allLocations) {
+        // Skip if not included in request
+        if (chosenLocations.length && chosenLocations.indexOf(location) < 0) {
+          continue;
+        }
+
+        const startPortal = locationsAndPortals[location];
+
+        inputForInventories.push([state, location, startPortal]);
+      }
+    }
+
+    inventoryLinks = merge(
+      {},
+      ...[
+        ...(await Promise.all(
+          inputForInventories.map(([state, location, startPortal]) =>
+            __getDealershipsInventoriesHelper(state, location, startPortal)
+          )
+        ))
+      ]
+    );
+  } catch (e) {
+    console.error(`Error retrieving inventory links: ${e}`);
+  }
+
+  return inventoryLinks;
 }
 
 /**
@@ -132,39 +219,40 @@ export async function getInventoryLinksForDealerships(urls: string[]) {
  * @param {string} url
  * @returns
  */
-async function __getDealershipsInventoriesHelper(url: string) {
+async function __getDealershipsInventoriesHelper(state: string, location: string, url: string) {
   let dealershipInventory = {};
 
   try {
-    const cachedDealershipInventory = await get(`inventory:${url}`);
+    const cachedDealershipInventory = await get(`inventory:${state}:${location}`);
 
     if (cachedDealershipInventory) {
-      console.log(`Retrieving inventory from dealership (${url}) from cache..`);
-      return { [url]: cachedDealershipInventory };
+      console.log(`Retrieving inventory from dealership (${location}, ${state}) from cache..`);
+      return { [state]: { [location]: cachedDealershipInventory } };
     }
 
     dealershipInventory = await new nightmare()
       .goto(url)
       .evaluate(() =>
-        Array.from((document as any).querySelectorAll(`a[data-ya-track="newinventory"]`)).map((v: any) => {
-          const { href } = v;
-          return href;
-        })
+        Array.from((document as any).querySelectorAll(`a[data-ya-track="newinventory"]`)).reduce(
+          (a: string[], v: any, i: any) => {
+            const { href } = v;
+            if (a.indexOf(href) < 0) {
+              a.push(href);
+            }
+
+            return a;
+          },
+          []
+        )
       )
       .end();
 
-    await set(`inventory:${url}`, dealershipInventory);
+    await set(`inventory:${state}:${location}`, dealershipInventory);
   } catch (e) {
-    console.error(`Error retrieving inventory from dealership (${url}): ${e}`);
+    console.error(`Error retrieving inventory from dealership (${location}, ${state}): ${e}`);
   }
 
-  return { [url]: dealershipInventory };
-  // return new Promise((resolve, reject) => {
-  //   crawl(url, `${DEALERSHIPS_NEW_INVENTORY_LINK_SELECTOR}@href`)((err, obj) => {
-  //     if (err) reject(`Error: ${err}`);
-  //     else resolve(obj);
-  //   });
-  // });
+  return { [state]: { [location]: dealershipInventory } };
 }
 
 /*
